@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Обратный отсчёт до 31.12</title>
+<meta name="claude:search" content="Зимний городок с обратным отсчётом до Нового года на билборде. Башенные часы с колоколом оживают за пять секунд до полуночи, а ёлку по расписанию наряжают, зажигают и разбирают. Есть звук и просмотр разных дат.">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0b1230;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+canvas{display:block;width:100%;height:100%}
+.bar{position:fixed;top:8px;left:8px;right:8px;display:flex;justify-content:space-between;pointer-events:none;gap:8px}
+button,select{pointer-events:auto;font:inherit;font-size:14px;color:#fff;background:#1d2850cc;border:1px solid #ffffff40;border-radius:10px;padding:9px 12px;cursor:pointer}
+select{max-width:60%}
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="Зимний городок с ёлкой, башенными часами и отсчётом до Нового года"></canvas>
+<div class="bar">
+  <button id="snd">🔇 Включить звук</button>
+  <select id="demo" aria-label="Просмотр сцены в другое время">
+    <option value="">Сейчас</option>
+    <option value="0,11,31,23,59,50">Показать: бой часов</option>
+    <option value="0,11,6,18,0,0">Показать: 7 декабря</option>
+    <option value="0,11,14,23,59,55">Показать: рабочие уезжают</option>
+    <option value="0,11,20,18,0,0">Показать: ёлка горит</option>
+    <option value="1,1,7,18,0,0">Показать: 8 февраля</option>
+    <option value="1,6,1,18,0,0">Показать: без ёлки</option>
+  </select>
+</div>
+<script>
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+let W = 400, H = 700, k = 1, offset = 0;
+const now = () => new Date(Date.now() + offset);
+
+function resize() {
+  const d = Math.min(devicePixelRatio || 1, 2), cw = innerWidth, ch = innerHeight;
+  cv.width = cw * d; cv.height = ch * d;
+  k = Math.min(cw / 400, ch / 700);
+  W = cw / k; H = ch / k;
+  g.setTransform(k * d, 0, 0, k * d, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+/* ---------- звук ---------- */
+let ac = null, soundOn = false;
+const snd = document.getElementById('snd');
+snd.onclick = () => {
+  ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+  ac.resume();
+  soundOn = !soundOn;
+  snd.textContent = soundOn ? '🔊 Звук включён' : '🔇 Включить звук';
+  if (soundOn) tickSound();
+};
+function tone(freq, vol, dur, type = 'sine') {
+  const o = ac.createOscillator(), v = ac.createGain(), t = ac.currentTime;
+  o.type = type; o.frequency.value = freq;
+  v.gain.setValueAtTime(vol, t);
+  v.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(v).connect(ac.destination);
+  o.start(t); o.stop(t + dur);
+}
+function tickSound() { if (soundOn) tone(1800, 0.12, 0.05, 'square'); }
+function bellSound() {
+  if (!soundOn) return;
+  [[220, .25, 3.5], [440, .3, 2.8], [523, .18, 2.2], [660, .12, 1.6], [880, .14, 1.4], [1320, .06, .8]]
+    .forEach(a => tone(...a));
+}
+
+/* ---------- вспомогательное ---------- */
+const rnd = i => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+function rect(x, y, w, h, c, r = 0) {
+  g.fillStyle = c; g.beginPath();
+  r ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h);
+  g.fill();
+}
+function poly(c, ...p) {
+  g.fillStyle = c; g.beginPath(); g.moveTo(p[0], p[1]);
+  for (let i = 2; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]);
+  g.closePath(); g.fill();
+}
+function dot(x, y, r, c) { g.fillStyle = c; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
+function line(x1, y1, x2, y2, c, w) {
+  g.strokeStyle = c; g.lineWidth = w; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+}
+function text(s, x, y, size, c, weight = 700, max) {
+  g.fillStyle = c; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = `${weight} ${size}px system-ui,-apple-system,Roboto,sans-serif`;
+  g.fillText(s, x, y, max);
+}
+
+/* ---------- расписание ёлки ----------
+   01.12–14.12 наряжают · 15.12–31.01 горит
+   01.02–14.02 разбирают · с 15.02 ёлки нет       */
+function treeState(t) {
+  const y = t.getFullYear(), at = (m, d) => new Date(y, m, d).getTime(), n = t.getTime();
+  const part = (a, b) => (n - a) / (b - a);
+  if (n < at(1, 1)) return { tree: true, lit: true };
+  if (n < at(1, 15)) return { tree: true, workers: true, deco: 1 - part(at(1, 1), at(1, 15)) };
+  if (n < at(11, 1)) return { tree: false, leave: (n - at(1, 15)) / 8000 };
+  if (n < at(11, 15)) return { tree: true, workers: true, deco: part(at(11, 1), at(11, 15)) };
+  return { tree: true, lit: true, leave: (n - at(11, 15)) / 8000 };
+}
+
+/* ---------- сцена ---------- */
+function sky(oy) {
+  const gr = g.createLinearGradient(0, 0, 0, H);
+  gr.addColorStop(0, '#070c24'); gr.addColorStop(.75, '#33477e');
+  g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 90; i++) dot(rnd(i) * W, rnd(i + 200) * (oy + 300), rnd(i + 400) * 1.2 + .3, '#ffffffaa');
+  dot(W - 55, oy + 100, 24, '#fdf3c8'); dot(W - 45, oy + 93, 21, '#0d1636');
+}
+
+function house(x, base, w, h, i) {
+  const col = ['#8d4a4a', '#4f6d8f', '#9a7a46', '#5d7a64', '#75588a'][i % 5];
+  rect(x, base - h, w, h, col);
+  rect(x + w * .7, base - h - w * .38, 9, 24, '#4a3430');
+  poly('#eef4ff', x - 6, base - h, x + w / 2, base - h - w * .45, x + w + 6, base - h);
+  poly('#cdd9ef', x - 6, base - h, x + w + 6, base - h, x + w, base - h + 6, x, base - h + 6);
+  for (let r = 0; r < Math.floor((h - 10) / 24); r++)
+    for (let c = 0; c < 2; c++)
+      rect(x + 8 + c * (w - 28), base - h + 12 + r * 24, 12, 13, rnd(i * 9 + r * 3 + c) > .25 ? '#ffd877' : '#26304f', 1);
+}
+
+function town(base) {
+  for (let i = 0, x = -10; x < W; i++) {
+    const w = 46 + rnd(i) * 26;
+    house(x, base - 22 - rnd(i + 3) * 8, w, 38 + rnd(i + 7) * 55, i);
+    x += w + 8;
+  }
+}
+
+function tower(x, base, clock, swing) {
+  const top = base - 270;
+  rect(x - 46, top, 92, 270, '#8b5e52');
+  for (let y = top + 12; y < base; y += 18) line(x - 46, y, x + 46, y, '#76483f', 1);
+  rect(x - 54, base - 30, 108, 30, '#66423c');
+  rect(x - 13, base - 68, 26, 40, '#3a2622', 12);
+  [135].forEach(d => { rect(x - 24, top + d, 14, 28, '#ffd877', 7); rect(x + 10, top + d, 14, 28, '#ffd877', 7); });
+  // звонница с колоколом
+  rect(x - 52, top - 8, 104, 12, '#eef4ff', 3);
+  rect(x - 40, top - 70, 80, 62, '#2a1d2c');
+  rect(x - 40, top - 70, 12, 62, '#8b5e52'); rect(x + 28, top - 70, 12, 62, '#8b5e52');
+  g.save(); g.translate(x, top - 66); g.rotate(swing);
+  line(0, 0, 0, 12, '#c9a14a', 3);
+  g.fillStyle = '#e8b94a'; g.beginPath(); g.moveTo(-20, 42);
+  g.quadraticCurveTo(-13, 38, -12, 22); g.quadraticCurveTo(-10, 10, 0, 10);
+  g.quadraticCurveTo(10, 10, 12, 22); g.quadraticCurveTo(13, 38, 20, 42); g.fill();
+  dot(-swing * 14, 45, 4, '#a87d28');
+  g.restore();
+  rect(x - 50, top - 78, 100, 10, '#66423c');
+  poly('#34456b', x - 56, top - 78, x, top - 150, x + 56, top - 78);
+  poly('#eef4ff', x - 22, top - 122, x, top - 150, x + 22, top - 122, x + 8, top - 126, x, top - 118, x - 9, top - 127);
+  line(x, top - 150, x, top - 166, '#e8b94a', 3); dot(x, top - 168, 4, '#e8b94a');
+  // циферблат
+  const cy = top + 68;
+  dot(x, cy, 42, '#e8b94a'); dot(x, cy, 37, '#fbf6e6');
+  for (let i = 1; i <= 12; i++) {
+    const a = i * Math.PI / 6;
+    text(i, x + Math.sin(a) * 28, cy - Math.cos(a) * 28, 9, '#222');
+  }
+  const [h, m, s] = clock;
+  const hand = (turn, len, w, c) => {
+    const a = turn * Math.PI * 2;
+    line(x, cy, x + Math.sin(a) * len, cy - Math.cos(a) * len, c, w);
+  };
+  hand((h % 12 + m / 60) / 12, 17, 4, '#222');
+  hand((m + s / 60) / 60, 27, 2.6, '#222');
+  hand(s / 60, 31, 1.3, '#c62828');
+  dot(x, cy, 3, '#c62828');
+}
+
+function worker(x, y, ms, i) {
+  const wave = Math.sin(ms / 200 + i * 2) * 5;
+  line(x - 3, y - 10, x - 5, y, '#223', 4); line(x + 3, y - 10, x + 5, y, '#223', 4);
+  rect(x - 7, y - 27, 14, 18, '#f57c1f', 4); rect(x - 7, y - 19, 14, 3, '#fff38a');
+  line(x + 6, y - 23, x + 13, y - 29 + wave, '#f57c1f', 4);
+  line(x - 6, y - 23, x - 11, y - 14, '#f57c1f', 4);
+  dot(x, y - 32, 5, '#f1c39a');
+  g.fillStyle = '#ffd21f'; g.beginPath(); g.arc(x, y - 34, 6, Math.PI, 0); g.fill();
+}
+
+function truck(x, y) {
+  rect(x, y - 30, 44, 22, '#d9912b', 3);
+  rect(x + 45, y - 36, 24, 28, '#e7a93c', 5);
+  rect(x + 52, y - 31, 13, 11, '#bfe3ff', 2);
+  dot(x + 12, y - 7, 8, '#161a26'); dot(x + 56, y - 7, 8, '#161a26');
+  dot(x + 12, y - 7, 3, '#999'); dot(x + 56, y - 7, 3, '#999');
+}
+
+function tree(x, base, st, ms) {
+  rect(x - 9, base - 24, 18, 24, '#6b4429');
+  const tiers = [[base - 18, 68, 85], [base - 70, 55, 80], [base - 118, 42, 70], [base - 160, 29, 62]];
+  tiers.forEach(([y, w, h]) => {
+    poly('#17603f', x - w, y, x, y - h, x + w, y);
+    poly('#1f7a50', x - w, y, x, y - h, x - w * .1, y);
+    line(x - w + 6, y - 2, x - w * .55, y - 5, '#eef4ff', 4);
+    line(x + w * .5, y - 4, x + w - 6, y - 2, '#eef4ff', 4);
+  });
+  const deco = st.lit ? 1 : st.deco;
+  const colors = ['#ff4d5e', '#ffd34d', '#4dc3ff', '#d67bff', '#7dff8a'];
+  let i = 0;
+  tiers.forEach(([y, w, h], t) => {
+    for (let j = 0; j < 11 - t * 2; j++, i++) {
+      if (rnd(i + 50) > deco) continue;
+      const f = .08 + rnd(i) * .55, px = x + (rnd(i + 20) * 2 - 1) * w * (1 - f) * .85, py = y - h * f - 3;
+      const c = colors[i % 5];
+      if (st.lit) {
+        const on = .55 + .45 * Math.sin(ms / 300 + i * 1.7);
+        g.globalAlpha = on * .35; dot(px, py, 10, c);
+        g.globalAlpha = 1; dot(px, py, 4, c); dot(px - 1, py - 1, 1.4, '#fff');
+      } else { g.globalAlpha = .75; dot(px, py, 4, c); g.globalAlpha = 1; }
+    }
+  });
+  if (deco > .9) {
+    const sy = base - 228;
+    g.save();
+    if (st.lit) { g.shadowColor = '#ffe066'; g.shadowBlur = 20; }
+    g.fillStyle = st.lit ? '#ffe066' : '#b89b45'; g.beginPath();
+    for (let j = 0; j < 10; j++) {
+      const a = j * Math.PI / 5, r = j % 2 ? 6 : 15;
+      g.lineTo(x + Math.sin(a) * r, sy - Math.cos(a) * r);
+    }
+    g.fill(); g.restore();
+  }
+}
+
+function billboard(cx, y, t, left, party) {
+  const w = Math.min(W - 16, 540), h = 148, x = cx - w / 2;
+  rect(x + 40, y + h, 12, H - y - h, '#39415c'); rect(x + w - 52, y + h, 12, H - y - h, '#39415c');
+  rect(x, y, w, h, '#c9d2e8', 12); rect(x + 6, y + 6, w - 12, h - 12, '#101736', 8);
+  rect(x + 2, y - 5, w - 4, 10, '#fff', 5);
+  for (let i = 0; i < w / 24 - 1; i++)
+    dot(x + 18 + i * 24, y + h - 3, 2.5, (i + Math.floor(Date.now() / 500)) % 2 ? '#ffd34d' : '#fff2b8');
+  const year = t.getFullYear();
+  if (party) {
+    text('С Новым годом!', cx, y + 56, 38, '#ffd34d', 800, w - 30);
+    text(String(year), cx, y + 105, 40, '#fff', 800);
+    return;
+  }
+  text(`До конца 31.12.${year} осталось`, cx, y + 23, 15, '#fff', 600, w - 30);
+  const units = [[604800000, 1, ['неделя','недели','недель']], [86400000, 1, ['день','дня','дней']],
+    [3600000, 2, ['час','часа','часов']], [60000, 2, ['минута','минуты','минут']],
+    [1000, 2, ['секунда','секунды','секунд']], [1, 3, ['миллисекунда','миллисекунды','миллисекунд']]];
+  const cw = (w - 20) / 3;
+  units.forEach(([size, pad, f], i) => {
+    const v = Math.floor(left / size); left %= size;
+    const a = v % 100, b = v % 10;
+    const word = a > 10 && a < 20 ? f[2] : b === 1 ? f[0] : b > 1 && b < 5 ? f[1] : f[2];
+    const px = x + 10 + cw * (i % 3 + .5), py = y + 54 + Math.floor(i / 3) * 53;
+    text(String(v).padStart(pad, '0'), px, py, 29, '#ffd34d', 800);
+    text(word, px, py + 22, 11, '#aab6dd', 500);
+  });
+}
+
+/* ---------- цикл ---------- */
+let lastSec = null, struck = -1e9;
+function frame(ms) {
+  const t = now(), y = t.getFullYear();
+  const left = new Date(y + 1, 0, 1) - t, since = t - new Date(y, 0, 1);
+  const party = since < 31000, final = left <= 5000;
+  // часы стоят на 11:59:55, идут только с 23:59:55 до 00:00:30
+  let clock = [23, 59, 55];
+  if (final || party) clock = [t.getHours(), t.getMinutes(), t.getSeconds()];
+
+  const sec = Math.floor(t.getTime() / 1000);
+  if (sec !== lastSec) {
+    lastSec = sec;
+    if (final || party) tickSound();
+    const s = t.getSeconds();
+    if (party && s % 2 === 0) { bellSound(); struck = ms; }
+  }
+  const age = ms - struck;
+  const swing = age < 1900 ? Math.sin(age / 130) * .55 * Math.exp(-age / 900) : 0;
+
+  const oy = H - 700, cx = W / 2;
+  const tx = cx - Math.min(W * .19, 120), ex = cx + Math.min(W * .22, 130);
+  sky(oy);
+  g.save(); g.translate(0, oy);
+  poly('#8fa5d0', 0, 420, W * .25, 350, W * .5, 415, W * .78, 340, W, 400, W, 470, 0, 470);
+  town(455);
+  rect(0, 425, W, 275, '#dbe6fa');
+  tower(tx, 450, clock, swing);
+  if (W > 560) { house(8, 500, 72, 65, 2); house(W - 82, 505, 70, 80, 4); }
+
+  const st = treeState(t);
+  if (st.tree) tree(ex, 505, st, ms);
+  if (st.workers) {
+    // лестница
+    line(ex - 72, 512, ex - 38, 400, '#b9824a', 3); line(ex - 54, 512, ex - 25, 405, '#b9824a', 3);
+    for (let i = 1; i < 7; i++) line(ex - 72 + i * 4.8, 512 - i * 16, ex - 54 + i * 4.1, 512 - i * 16, '#b9824a', 2);
+    worker(ex - 42, 447, ms, 1); worker(ex + 30, 517, ms, 2); worker(ex - 90, 515, ms, 3);
+    truck(Math.min(ex + 46, W - 74), 527);
+  } else if (st.leave >= 0 && st.leave < 1) {
+    const x = ex + 46 + st.leave * st.leave * (W - ex + 40);
+    truck(x, 527); dot(x + 56, 495, 5, '#f1c39a'); dot(x + 20, 493, 5, '#f1c39a');
+  }
+  billboard(cx, 535, t, party ? 0 : left, party);
+  g.restore();
+
+  // снег
+  for (let i = 0; i < 130; i++) {
+    const sp = 18 + rnd(i) * 35;
+    const px = (rnd(i + 9) * W + Math.sin(ms / 1400 + i) * 14 + W) % W;
+    const py = (rnd(i + 31) * H + ms / 1000 * sp) % H;
+    dot(px, py, .8 + rnd(i + 77) * 1.8, '#ffffffcc');
+  }
+  requestAnimationFrame(frame);
+}
+
+document.getElementById('demo').onchange = e => {
+  if (!e.target.value) offset = 0;
+  else {
+    const [dy, ...p] = e.target.value.split(',').map(Number);
+    offset = new Date(new Date().getFullYear() + dy, ...p) - Date.now();
+  }
+  lastSec = null;
+};
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
